@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<title>Neon Aim - YouTube Bass</title>
+<style>
+:root { --neon: #00ffcc; --magenta: #ff00ff; }
+body { margin:0; overflow:hidden; background:#020205; font-family:'Segoe UI',sans-serif; cursor:none; }
+canvas { display:block; position:absolute; top:0; left:0; z-index:10; }
+#overlay {
+  position:fixed; top:0; left:0; width:100%; height:100%;
+  background:radial-gradient(circle,#0a1a25 0%,#000 100%);
+  display:flex; flex-direction:column; justify-content:center;
+  align-items:center; z-index:100; color:#fff; text-align:center;
+}
+.proxy-card {
+  background:rgba(0,0,0,0.9); padding:40px; border:2px solid var(--neon);
+  border-radius:20px; width:500px; box-shadow:0 0 50px rgba(0,255,204,0.2);
+  max-height:85vh; overflow-y:auto;
+}
+input[type=text] {
+  width:100%; padding:15px; border-radius:30px; border:1px solid #333;
+  background:#111; color:white; outline:none; margin-bottom:15px; text-align:center;
+}
+.btn-search {
+  width:100%; padding:15px; background:var(--neon); border:none;
+  border-radius:30px; color:#000; font-weight:bold; cursor:pointer; transition:0.3s;
+}
+.btn-search:hover { transform:scale(1.05); box-shadow:0 0 25px var(--neon); }
+#searchResults { margin-top:20px; text-align:left; }
+.result-item {
+  display:flex; align-items:center; padding:12px; background:#222; border-radius:12px;
+  margin-bottom:12px; cursor:pointer; transition:0.3s; border:1px solid var(--magenta);
+}
+.result-item:hover { background:#333; box-shadow:0 0 20px var(--magenta); }
+.result-item img { width:80px; height:45px; object-fit:cover; border-radius:6px; margin-right:15px; }
+.result-item p { margin:0; font-size:14px; }
+#ui { position:absolute; top:30px; left:30px; color:white; pointer-events:none; z-index:50; }
+#score { font-size:54px; font-weight:900; color:var(--neon); }
+#player-container { position:fixed; bottom:20px; right:20px; z-index:5; width:400px; height:225px; border-radius:12px; overflow:hidden; box-shadow:0 0 30px rgba(0,255,204,0.5); }
+</style>
+</head>
+<body>
+<div id="player-container">
+  <iframe id="youtubePlayer" width="400" height="225" src="" frameborder="0" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>
+</div>
+
+<div id="overlay">
+  <div class="proxy-card">
+    <h2 style="margin-top:0; letter-spacing:2px;">NEON AIM - YOUTUBE BASS</h2>
+    <p style="font-size:13px; opacity:0.6; margin-bottom:20px;">Şarkı ara, seç ve bass'ı aç! (İlk tıklamada ses başlar)</p>
+
+    <div style="margin-bottom:25px;">
+      <p style="font-size:14px; font-weight:bold; color:var(--magenta);">Şarkı Ara (YouTube)</p>
+      <input type="text" id="searchQuery" placeholder="Ör: despacito, edm bass, türkçe rap">
+      <button class="btn-search" onclick="searchMusic()">ARA</button>
+    </div>
+
+    <div id="searchResults"></div>
+  </div>
+</div>
+
+<div id="ui">
+  <div id="score">0000</div>
+  <div style="font-size:12px; color:var(--magenta);">BASS ACTIVE</div>
+</div>
+
+<canvas id="gameCanvas"></canvas>
+
+<script>
+// Canvas ayarları
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+canvas.width = window.innerWidth;
+canvas.height = window.innerHeight;
+
+let score = 0;
+let shake = 0;
+let bassActive = 0;
+let mouseX = 0;
+let mouseY = 0;
+const colors = ['#00ffcc', '#ffffff', '#ff00ff'];
+let activeColorIndex = 0;
+let trail = [];
+
+// API Key (senin verdiğin)
+const YOUTUBE_API_KEY = 'AIzaSyCaoUxjg1SYws0AzBOpPDN3PS3A4NbswAs';
+
+// Arama
+async function searchMusic() {
+  const query = document.getElementById('searchQuery').value.trim();
+  if (!query) return alert('Şarkı adı gir!');
+
+  const btn = document.querySelector('.btn-search');
+  btn.innerText = 'ARANIYOR...';
+  btn.disabled = true;
+
+  const resultsDiv = document.getElementById('searchResults');
+  resultsDiv.innerHTML = '<p style="color:#aaa;text-align:center;">Yükleniyor...</p>';
+
+  try {
+    const url = `https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=6&q=${encodeURIComponent(query)}&key=${YOUTUBE_API_KEY}`;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('API hatası: ' + res.status);
+
+    const data = await res.json();
+    resultsDiv.innerHTML = '';
+
+    if (data.items && data.items.length > 0) {
+      data.items.forEach(item => {
+        const title = item.snippet.title.replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+        const videoId = item.id.videoId;
+        const thumb = item.snippet.thumbnails.medium?.url || item.snippet.thumbnails.default.url;
+
+        const div = document.createElement('div');
+        div.className = 'result-item';
+        div.innerHTML = `<img src="${thumb}" alt="${title}"><p>${title}</p>`;
+        div.onclick = () => playYoutube(videoId);
+        resultsDiv.appendChild(div);
+      });
+    } else {
+      resultsDiv.innerHTML = '<p style="color:#ff6666;text-align:center;">Sonuç yok!</p>';
+    }
+  } catch (err) {
+    console.error('Arama hatası:', err);
+    resultsDiv.innerHTML = '<p style="color:#ff4444;">Hata: ' + err.message + '</p>';
+  }
+
+  btn.innerText = 'ARA';
+  btn.disabled = false;
+}
+
+// Video oynat + ses açma
+function playYoutube(videoId) {
+  const player = document.getElementById('youtubePlayer');
+  player.src = `https://www.youtube.com/embed/${videoId}?autoplay=1&mute=0&enablejsapi=1&origin=${location.origin}&playsinline=1`;
+
+  document.getElementById('overlay').style.display = 'none';
+
+  // İlk tıklama ile sesi zorla aç (tarayıcı politikası için)
+  document.body.addEventListener('click', () => {
+    player.contentWindow.postMessage('{"event":"command","func":"unMute","args":[]}', '*');
+    player.contentWindow.postMessage('{"event":"command","func":"playVideo","args":[]}', '*');
+  }, { once: true });
+}
+
+// Oyun mantığı (hedefler, animasyon, crosshair)
+class Target {
+  constructor() { this.init(); }
+  init() {
+    this.radius = 35;
+    this.x = Math.random() * (canvas.width - 200) + 100;
+    this.y = Math.random() * (canvas.height - 200) + 100;
+    this.color = colors[Math.floor(Math.random() * colors.length)];
+  }
+  draw() {
+    ctx.save();
+    ctx.translate(this.x, this.y);
+    ctx.shadowBlur = 20;
+    ctx.shadowColor = this.color;
+    ctx.strokeStyle = this.color;
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(0, 0, this.radius, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, 10, 0, Math.PI * 2);
+    ctx.fillStyle = this.color;
+    ctx.fill();
+    ctx.restore();
+  }
+}
+let targets = [new Target(), new Target(), new Target()];
+
+function animate() {
+  ctx.fillStyle = 'rgba(2, 2, 5, 0.4)';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  if (bassActive > 0) {
+    bassActive--;
+    // Gerçek bass yakalama yerine vuruşlarda manuel filtre efekti
+  }
+
+  if (shake > 0) shake *= 0.9;
+  ctx.save();
+  ctx.translate((Math.random()-0.5)*shake, (Math.random()-0.5)*shake);
+
+  trail.unshift({x: mouseX, y: mouseY});
+  if (trail.length > 15) trail.pop();
+  for (let i = 0; i < trail.length - 1; i++) {
+    ctx.beginPath();
+    ctx.lineWidth = 6 * (1 - i/15);
+    ctx.strokeStyle = colors[activeColorIndex];
+    ctx.globalAlpha = 1 - (i/15);
+    ctx.moveTo(trail[i].x, trail[i].y);
+    ctx.lineTo(trail[i+1].x, trail[i+1].y);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1.0;
+
+  targets.forEach(t => t.draw());
+  ctx.restore();
+  drawCrosshair();
+
+  requestAnimationFrame(animate);
+}
+
+function drawCrosshair() {
+  ctx.save();
+  ctx.translate(mouseX, mouseY);
+  ctx.strokeStyle = colors[activeColorIndex];
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(-20, 0); ctx.lineTo(-8, 0);
+  ctx.moveTo(20, 0); ctx.lineTo(8, 0);
+  ctx.moveTo(0, -20); ctx.lineTo(0, -8);
+  ctx.moveTo(0, 20); ctx.lineTo(0, 8);
+  ctx.stroke();
+  ctx.restore();
+}
+
+window.addEventListener('mousedown', () => {
+  let hitFound = false, hitSuccess = false;
+  targets.forEach(t => {
+    const d = Math.hypot(t.x - mouseX, t.y - mouseY);
+    if (d < t.radius + 15) {
+      hitFound = true;
+      if (t.color === colors[activeColorIndex]) {
+        score += 100;
+        shake = 15;
+        bassActive = 35;
+        t.init();
+        hitSuccess = true;
+      }
+    }
+  });
+  if (hitFound && !hitSuccess) {
+    score = 0;
+    shake = 40;
+  }
+  document.getElementById('score').innerText = score.toString().padStart(4, '0');
+});
+
+window.addEventListener('mousemove', e => {
+  mouseX = e.clientX;
+  mouseY = e.clientY;
+});
+
+window.addEventListener('keydown', e => {
+  if (['1','2','3'].includes(e.key)) activeColorIndex = parseInt(e.key) - 1;
+});
+
+window.onresize = () => {
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+};
+
+// Başlat
+animate();
+</script>
+</body>
+</html>
